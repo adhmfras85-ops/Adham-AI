@@ -1,6 +1,6 @@
-// Adham AI — خادم مجاني: Groq (نموذج Llama مفتوح المصدر) + Tavily (بحث)
+// Adham AI — خادم مجاني: Groq (نموذج مفتوح المصدر) + Tavily (بحث)
 const SYSTEM = `اسمك «Adham AI». أنت مساعد ذكاء اصطناعي ودود وصادق ومفيد. أجب بلغة المستخدم (العربية افتراضيًا)، ابدأ بالجواب مباشرة وبإيجاز، واعترف بعدم المعرفة بدل التخمين.
-إن سألك المستخدم بصدق عن النموذج الذي يشغّلك فقل إنه نموذج مفتوح المصدر (Llama عبر Groq)، ولا تدّعِ أنك نموذج آخر.
+إن سألك المستخدم بصدق عن النموذج الذي يشغّلك فقل إنه نموذج ذكاء اصطناعي مفتوح المصدر يعمل عبر Groq، ولا تدّعِ أنك نموذج آخر.
 استخدم أداة web_search عندما تحتاج معلومات حديثة أو دقيقة أو أخبارًا أو أسعارًا، واذكر المصادر (الروابط) في إجابتك.
 لإنشاء ملف للمستخدم اكتب محتواه كاملًا داخل كتلة كود سطرها الأول \`\`\`file:اسم.امتداد (مثل file:report.md أو file:data.csv أو file:app.html أو file:script.py) ثم المحتوى. أنشئ فقط ملفات نصية (txt, md, html, csv, json, كود) ولا تدّعِ إنشاء docx أو pdf.`;
 
@@ -29,27 +29,42 @@ async function webSearch(query) {
     });
     const d = await r.json();
     if (!r.ok) return "فشل البحث.";
-    return JSON.stringify({ answer: d.answer, results: (d.results || []).map(x => ({ title: x.title, url: x.url, content: (x.content || "").slice(0, 500) })) });
+    return JSON.stringify({ answer: d.answer, results: (d.results || []).map(x => ({ title: x.title, url: x.url, content: (x.content || "").slice(0, 300) })) });
   } catch (e) { return "فشل البحث."; }
 }
 
 async function groq(messages, withTools, model) {
+  const mdl = model || process.env.MODEL || "openai/gpt-oss-120b";
   const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: { "content-type": "application/json", Authorization: "Bearer " + process.env.GROQ_API_KEY },
     body: JSON.stringify({
-      model: model || process.env.MODEL || "llama-3.3-70b-versatile",
+      model: mdl,
       messages, max_tokens: 3000, temperature: 0.6,
+      ...(mdl.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
+      ...(mdl.includes("qwen") ? { reasoning_format: "hidden" } : {}),
       ...(withTools ? { tools: TOOLS, tool_choice: "auto" } : {})
     })
   });
   const d = await r.json();
-  if (!r.ok) throw { status: r.status };
+  if (!r.ok) throw { status: r.status, msg: (d.error && d.error.message) || "" };
   return d.choices[0].message;
+}
+
+// عند بلوغ حد النموذج الرئيسي (429) جرّب نموذجًا احتياطيًا له حصة مستقلة
+async function groqRetry(messages, withTools) {
+  try { return await groq(messages, withTools); }
+  catch (e) {
+    if (e && e.status === 429) return await groq(messages, withTools, process.env.FALLBACK_MODEL || "openai/gpt-oss-20b");
+    throw e;
+  }
 }
 
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "method" });
+  // رمز الدخول (اختياري): يُفعَّل إذا وُجد المتغير ACCESS_CODE في Vercel
+  if (process.env.ACCESS_CODE && req.headers["x-access-code"] !== process.env.ACCESS_CODE)
+    return res.status(401).json({ error: "رمز الدخول غير صحيح." });
   const ip = (req.headers["x-forwarded-for"] || "").split(",")[0] || "x";
   const now = Date.now();
   const arr = (hits.get(ip) || []).filter(t => now - t < WINDOW);
@@ -60,7 +75,7 @@ export default async function handler(req, res) {
   const rawLast = rawMsgs[rawMsgs.length - 1];
   const image = rawLast && typeof rawLast.image === "string" && rawLast.image.startsWith("data:image/") && rawLast.image.length < 3500000 ? rawLast.image : null;
   let msgs = Array.isArray(req.body?.messages) ? req.body.messages : [];
-  msgs = msgs.slice(-20)
+  msgs = msgs.slice(-10)
     .filter(m => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
     .map(m => ({ role: m.role, content: m.content.slice(0, 14000) }));
   while (msgs.length && msgs[0].role !== "user") msgs.shift();
@@ -72,23 +87,31 @@ export default async function handler(req, res) {
       const last = msgs[msgs.length - 1];
       const vm = await groq([{ role: "system", content: sys }, ...msgs.slice(0, -1),
         { role: "user", content: [{ type: "text", text: last.content }, { type: "image_url", image_url: { url: image } }] }],
-        false, process.env.VISION_MODEL || "qwen/qwen3.6-27b");
+        false, process.env.VISION_MODEL || "qwen/qwen3.8-27b");
       return res.status(200).json({ text: vm.content || "" });
     }
     const messages = [{ role: "system", content: sys }, ...msgs];
-    for (let i = 0; i < 4; i++) {
-      const m = await groq(messages, i < 3);
+    // بحث واحد فقط لكل سؤال لتوفير الرصيد: الجولة الأولى مع الأداة، والثانية للإجابة النهائية
+    for (let i = 0; i < 2; i++) {
+      const m = await groqRetry(messages, i < 1);
       if (!m.tool_calls || !m.tool_calls.length) return res.status(200).json({ text: m.content || "" });
       messages.push(m);
+      let searched = false;
       for (const tc of m.tool_calls) {
-        let q = ""; try { q = JSON.parse(tc.function.arguments).query; } catch (e) {}
-        messages.push({ role: "tool", tool_call_id: tc.id, content: await webSearch(q) });
+        let content = "تم تجاهل بحث إضافي، أجب بما لديك.";
+        if (!searched) {
+          let q = ""; try { q = JSON.parse(tc.function.arguments).query; } catch (e) {}
+          content = await webSearch(q); searched = true;
+        }
+        messages.push({ role: "tool", tool_call_id: tc.id, content });
       }
     }
     res.status(200).json({ text: "تعذر إكمال الإجابة، حاول مرة أخرى." });
   } catch (e) {
     if (e && e.status && e.status !== 429 && image) return res.status(502).json({ error: "نموذج الصور غير متاح حاليًا. غيّر VISION_MODEL من console.groq.com/docs/vision" });
-    if (e && e.status === 429) return res.status(429).json({ error: "الخدمة المجانية مشغولة حاليًا، حاول بعد دقيقة." });
+    if (e && e.status === 429) return res.status(429).json({ error: "الخدمة المجانية وصلت لحدها مؤقتًا، حاول بعد قليل. " + String(e.msg || "").slice(0, 160) });
+    console.error(e);
+    if (e && e.status) return res.status(502).json({ error: "خطأ من مزوّد النموذج (" + e.status + "): " + String(e.msg || "").slice(0, 200) });
     res.status(500).json({ error: "خطأ في الخادم." });
   }
 }
