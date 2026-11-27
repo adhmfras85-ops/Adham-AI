@@ -47,7 +47,7 @@ textarea{flex:1;border:none;outline:none;resize:none;background:none;color:var(-
 <select id="ps" aria-label="الشخصية"><option value="">🙂 عام</option><option value="teacher">🎓 مدرّس</option><option value="coder">💻 مبرمج</option><option value="translator">🌐 مترجم</option><option value="writer">✍️ كاتب</option></select>
 <input id="sq" placeholder="ابحث في المحادثات…"><div id="dl"></div></div>
 <div id="chat"><div class="w" id="list"></div></div>
-<form id="f"><div id="pv"></div><div class="box"><textarea id="in" rows="1" placeholder="اكتب رسالتك هنا…"></textarea><input type="file" id="fi" accept="image/*,.pdf,.txt,.csv,.md,.json" hidden><button type="button" class="ib" id="att" aria-label="إرفاق صورة أو ملف">📎</button><button type="button" class="ib" id="mic" aria-label="إدخال صوتي">🎤</button><button id="send" aria-label="إرسال">↑</button></div>
+<form id="f"><div id="pv"></div><div class="box"><textarea id="in" rows="1" placeholder="اكتب رسالتك هنا…"></textarea><input type="file" id="fi" accept="image/*,.pdf,.txt,.csv,.md,.json" hidden><button type="button" class="ib" id="att" aria-label="إرفاق صورة أو ملف">📎</button><button type="button" class="ib" id="gen" aria-label="إنشاء صورة">🎨</button><button type="button" class="ib" id="mic" aria-label="إدخال صوتي">🎤</button><button id="send" aria-label="إرسال">↑</button></div>
 <div class="n">قد يخطئ الذكاء الاصطناعي، تحقق من المعلومات المهمة.</div></form>
 <script>
 const list=document.getElementById("list"),chat=document.getElementById("chat"),inp=document.getElementById("in"),send=document.getElementById("send");
@@ -56,7 +56,7 @@ let db={chats:[],cur:null};
 try{const d=JSON.parse(localStorage.getItem("nb2")||"null");if(d&&Array.isArray(d.chats))db=d;
 else{const o=JSON.parse(localStorage.getItem("nb")||"[]");if(o.length)db.chats.push({id:Date.now(),title:String(o[0].content).slice(0,40),msgs:o})}}catch(e){}
 if(db.chats.length){db.cur=db.chats[0].id;h=db.chats[0].msgs}else db.cur=null;
-const persist=()=>{try{localStorage.setItem("nb2",JSON.stringify(db))}catch(e){}};
+const persist=()=>{try{localStorage.setItem("nb2",JSON.stringify(db,(k,v)=>k==="image"?undefined:v))}catch(e){}};
 function save(){let c=db.chats.find(x=>x.id===db.cur);if(!c){c={id:Date.now(),title:"",msgs:h};db.chats.unshift(c);db.cur=c.id}
 c.msgs=h;if(!c.title&&h[0])c.title=String(h[0].content).slice(0,40);persist()}
 const esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
@@ -72,18 +72,24 @@ function render(extra){list.innerHTML="";FILES.length=0;
 if(!h.length&&!extra){list.innerHTML='<div class="hello"><b>✻</b><h2>كيف يمكنني مساعدتك اليوم؟</h2></div>';return}
 h.forEach((m,i)=>{const d=document.createElement("div");d.className="msg "+(m.role==="user"?"user":"ai");
 const b=document.createElement("div");b.className="bb";if(m.role==="user")b.textContent=(m.img?"🖼️ ":"")+(m.doc?"📎 "+m.doc.name+"\n":"")+m.content;else b.innerHTML=md(m.content);
+if(m.image){const im=document.createElement("img");im.src=m.image;im.style.cssText="max-width:100%;border-radius:12px;display:block;margin-top:8px";b.appendChild(im)}
 d.appendChild(b);if(m.role!=="user"){const t=document.createElement("div");t.className="tl";
-t.innerHTML='<button type="button" class="g" data-x="word" data-i="'+i+'">📄 Word</button><button type="button" class="g" data-x="pdf" data-i="'+i+'">📑 PDF</button><button type="button" class="g" data-x="cp" data-i="'+i+'">📋 نسخ</button>';d.appendChild(t)}
+t.innerHTML='<button type="button" class="g" data-x="word" data-i="'+i+'">📄 Word</button><button type="button" class="g" data-x="pdf" data-i="'+i+'">📑 PDF</button><button type="button" class="g" data-x="cp" data-i="'+i+'">📋 نسخ</button>'+(m.image?'<button type="button" class="g" data-x="img" data-i="'+i+'">⬇ حفظ الصورة</button>':'');d.appendChild(t)}
 list.appendChild(d)});
 if(extra){const d=document.createElement("div");d.className="msg ai";d.innerHTML='<div class="bb">…</div>';list.appendChild(d)}
 chat.scrollTop=chat.scrollHeight}
 let img=null,doc=null,conv=false;const pv=document.getElementById("pv"),fi=document.getElementById("fi"),mic=document.getElementById("mic"),tts=document.getElementById("tts"),cv=document.getElementById("cv"),ps=document.getElementById("ps"),sq=document.getElementById("sq");
+async function post(body){for(let a=0;a<3;a++){try{
+const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json","x-access-code":localStorage.getItem("nbc")||""},body:JSON.stringify(body)});
+if(res.status===401){const c=prompt("أدخل رمز الدخول:");if(!c)return{error:"رمز الدخول مطلوب."};try{localStorage.setItem("nbc",c.trim())}catch(e){}continue}
+const d=await res.json();return res.ok?{text:d.text}:{error:d.error||"حدث خطأ، حاول مرة أخرى."}
+}catch(e){if(a===2)return{error:"تعذر الاتصال، تحقق من الإنترنت وحاول مجددًا."};await new Promise(r=>setTimeout(r,1500))}}
+return{error:"رمز الدخول غير صحيح."}}
 async function ask(t){t=t.trim();if((!t&&!img&&!doc)||busy)return;if(!t)t=img?"ماذا يوجد في هذه الصورة؟":"لخّص لي هذا الملف.";busy=true;send.disabled=true;inp.value="";inp.style.height="auto";
 const im=img,dc=doc;img=null;doc=null;pv.innerHTML="";const um={role:"user",content:t};if(im)um.img=true;if(dc)um.doc=dc;h.push(um);render(true);let r="";
 let last=-1;h.forEach((m,i)=>{if(m.doc)last=i});
 const payload=h.map((m,i)=>({role:m.role,content:i===last?"[محتوى الملف «"+m.doc.name+"»]\n"+m.doc.text+"\n[نهاية الملف]\n\n"+m.content:m.content}));if(im)payload[payload.length-1].image=im;
-try{const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:payload,persona:ps.value})});
-const d=await res.json();r=res.ok?d.text:(d.error||"حدث خطأ، حاول مرة أخرى.")}catch(e){r="تعذر الاتصال، تحقق من الإنترنت."}
+const o=await post({messages:payload,persona:ps.value});r=o.text!==undefined?o.text:o.error;
 h.push({role:"assistant",content:r});save();busy=false;send.disabled=false;render();
 if(conv)speak(r,listen);else if(tts.dataset.on==="1")speak(r)}
 function speak(t,cb){if(!window.speechSynthesis){if(cb)cb();return}speechSynthesis.cancel();const c=t.replace(/```[\s\S]*?```/g," ").replace(/https?:\/\/\S+/g," ").replace(/[*#`_]/g,"");
@@ -95,6 +101,12 @@ rec.onerror=ev=>{if(ev.error==="not-allowed"||ev.error==="service-not-allowed"){
 try{rec.start()}catch(e){}}
 tts.onclick=()=>{const on=tts.dataset.on!=="1";tts.dataset.on=on?"1":"0";tts.textContent=on?"🔊":"🔇";if(!on&&window.speechSynthesis)speechSynthesis.cancel()};
 document.getElementById("att").onclick=()=>fi.click();
+async function genImage(){let t=inp.value.trim();if(!t){t=(prompt("صف الصورة التي تريدها:")||"").trim()}if(!t||busy)return;
+busy=true;send.disabled=true;inp.value="";inp.style.height="auto";h.push({role:"user",content:"🎨 "+t});render(true);let m;
+try{const res=await fetch("/api/image",{method:"POST",headers:{"Content-Type":"application/json","x-access-code":localStorage.getItem("nbc")||""},body:JSON.stringify({prompt:t})});
+const d=await res.json();m=res.ok?{role:"assistant",content:"🖼️ "+t,image:d.image}:{role:"assistant",content:d.error||"تعذر إنشاء الصورة."}}catch(e){m={role:"assistant",content:"تعذر الاتصال أو استغرقت الصورة وقتًا طويلًا، حاول مجددًا."}}
+h.push(m);save();busy=false;send.disabled=false;render()}
+document.getElementById("gen").onclick=genImage;
 const MAXD=8000;
 function setImg(f){doc=null;const rd=new FileReader();rd.onload=()=>{const im=new Image();im.onload=()=>{
 const k=Math.min(1,1024/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);
@@ -144,6 +156,7 @@ function pageHtml(i){return '<!DOCTYPE html><html lang="ar" dir="rtl"><head><met
 function printPdf(html){const f=document.createElement("iframe");f.style.cssText="position:fixed;right:0;bottom:0;width:0;height:0;border:0";document.body.appendChild(f);
 const d=f.contentDocument;d.open();d.write(html);d.close();setTimeout(()=>{f.contentWindow.focus();f.contentWindow.print();setTimeout(()=>f.remove(),3000)},300)}
 list.addEventListener("click",e=>{const b=e.target.closest("button[data-x]");if(!b)return;const i=+b.dataset.i,k=b.dataset.x;
+if(k==="img"){const a=document.createElement("a");a.href=h[i].image;a.download="adham-ai.jpg";document.body.appendChild(a);a.click();a.remove();return}
 if(k==="word")saveAs("adham-ai.doc",pageHtml(i),"application/msword");
 else if(k==="pdf")printPdf(pageHtml(i));
 else if(navigator.clipboard)navigator.clipboard.writeText(h[i].content).then(()=>{b.textContent="تم ✓"})});
