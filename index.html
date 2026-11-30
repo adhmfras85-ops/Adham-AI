@@ -85,7 +85,8 @@ if(res.status===401){const c=prompt("أدخل رمز الدخول:");if(!c)retur
 const d=await res.json();return res.ok?{text:d.text}:{error:d.error||"حدث خطأ، حاول مرة أخرى."}
 }catch(e){if(a===2)return{error:"تعذر الاتصال، تحقق من الإنترنت وحاول مجددًا."};await new Promise(r=>setTimeout(r,1500))}}
 return{error:"رمز الدخول غير صحيح."}}
-async function ask(t){t=t.trim();if((!t&&!img&&!doc)||busy)return;if(!t)t=img?"ماذا يوجد في هذه الصورة؟":"لخّص لي هذا الملف.";busy=true;send.disabled=true;inp.value="";inp.style.height="auto";
+async function ask(t){t=t.trim();if((!t&&!img&&!doc)||busy)return;
+if(t&&!img&&!doc){const g=imgIntent(t);if(g){genImage(g,t);return}}if(!t)t=img?"ماذا يوجد في هذه الصورة؟":"لخّص لي هذا الملف.";busy=true;send.disabled=true;inp.value="";inp.style.height="auto";
 const im=img,dc=doc;img=null;doc=null;pv.innerHTML="";const um={role:"user",content:t};if(im)um.img=true;if(dc)um.doc=dc;h.push(um);render(true);let r="";
 let last=-1;h.forEach((m,i)=>{if(m.doc)last=i});
 const payload=h.map((m,i)=>({role:m.role,content:i===last?"[محتوى الملف «"+m.doc.name+"»]\n"+m.doc.text+"\n[نهاية الملف]\n\n"+m.content:m.content}));if(im)payload[payload.length-1].image=im;
@@ -101,11 +102,17 @@ rec.onerror=ev=>{if(ev.error==="not-allowed"||ev.error==="service-not-allowed"){
 try{rec.start()}catch(e){}}
 tts.onclick=()=>{const on=tts.dataset.on!=="1";tts.dataset.on=on?"1":"0";tts.textContent=on?"🔊":"🔇";if(!on&&window.speechSynthesis)speechSynthesis.cancel()};
 document.getElementById("att").onclick=()=>fi.click();
-async function genImage(){let t=inp.value.trim();if(!t){t=(prompt("صف الصورة التي تريدها:")||"").trim()}if(!t||busy)return;
-busy=true;send.disabled=true;inp.value="";inp.style.height="auto";h.push({role:"user",content:"🎨 "+t});render(true);let m;
+function normAr(s){return s.replace(/[\u064B-\u0652\u0640]/g,"").replace(/[أإآ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه").trim()}
+function imgIntent(t){const n=normAr(t),P="^(?:(?:يلا|طيب|ممكن|لو سمحت|من فضلك|بليز)\\s+)*";
+let m=n.match(new RegExp(P+"(?:ارسم|ارسمي|ارسملي)(?=\\s|$)\\s*(?:لي\\s+|لنا\\s+)?(.*)$"));
+if(m&&m[1].trim().length>1)return m[1].trim();
+m=n.match(new RegExp(P+"(?:انشئ|انشا|اعمل|اعملي|سوي|صمم|ولد|اصنع|جهز|طلع|اعطني|عطيني|هات|اريد|بدي|ابي)\\s+(?:لي\\s+|لنا\\s+)?((?:صوره|صور|رسمه|لوحه|تصميم|شعار|لوجو|بوستر|خلفيه|ايقونه)(?=\\s|$).*)$"));
+return m?m[1].trim():null}
+async function genImage(p,shown){let t=(typeof p==="string"?p:inp.value).trim();if(!t){t=(prompt("صف الصورة التي تريدها:")||"").trim()}if(!t||busy)return;
+busy=true;send.disabled=true;inp.value="";inp.style.height="auto";h.push({role:"user",content:"🎨 "+(shown||t)});render(true);let m;
 try{const res=await fetch("/api/image",{method:"POST",headers:{"Content-Type":"application/json","x-access-code":localStorage.getItem("nbc")||""},body:JSON.stringify({prompt:t})});
 const d=await res.json();m=res.ok?{role:"assistant",content:"🖼️ "+t,image:d.image}:{role:"assistant",content:d.error||"تعذر إنشاء الصورة."}}catch(e){m={role:"assistant",content:"تعذر الاتصال أو استغرقت الصورة وقتًا طويلًا، حاول مجددًا."}}
-h.push(m);save();busy=false;send.disabled=false;render()}
+h.push(m);save();busy=false;send.disabled=false;render();if(conv)listen()}
 document.getElementById("gen").onclick=genImage;
 const MAXD=8000;
 function setImg(f){doc=null;const rd=new FileReader();rd.onload=()=>{const im=new Image();im.onload=()=>{
