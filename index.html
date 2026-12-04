@@ -38,6 +38,10 @@ textarea{flex:1;border:none;outline:none;resize:none;background:none;color:var(-
 .tl{margin-top:2px}.tl button{font-size:12px;padding:2px 8px;margin-inline-end:4px;color:var(--m)}
 #cv.on{background:var(--a);color:#fff}#pv span{font-size:14px}
 #dl{margin-top:10px}
+.typing{display:inline-flex;gap:5px;align-items:center;padding:8px 2px}
+.typing i{width:8px;height:8px;border-radius:50%;background:var(--m);animation:tp 1.2s infinite ease-in-out}
+.typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}
+@keyframes tp{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-5px)}}
 .n{text-align:center;color:var(--m);font-size:12px;margin-top:6px}
 </style>
 </head>
@@ -74,23 +78,33 @@ h.forEach((m,i)=>{const d=document.createElement("div");d.className="msg "+(m.ro
 const b=document.createElement("div");b.className="bb";if(m.role==="user")b.textContent=(m.img?"🖼️ ":"")+(m.doc?"📎 "+m.doc.name+"\n":"")+m.content;else b.innerHTML=md(m.content);
 if(m.image){const im=document.createElement("img");im.src=m.image;im.style.cssText="max-width:100%;border-radius:12px;display:block;margin-top:8px";b.appendChild(im)}
 d.appendChild(b);if(m.role!=="user"){const t=document.createElement("div");t.className="tl";
-t.innerHTML='<button type="button" class="g" data-x="word" data-i="'+i+'">📄 Word</button><button type="button" class="g" data-x="pdf" data-i="'+i+'">📑 PDF</button><button type="button" class="g" data-x="cp" data-i="'+i+'">📋 نسخ</button>'+(m.image?'<button type="button" class="g" data-x="img" data-i="'+i+'">⬇ حفظ الصورة</button>':'');d.appendChild(t)}
+t.innerHTML='<button type="button" class="g" data-x="word" data-i="'+i+'">📄 Word</button><button type="button" class="g" data-x="pdf" data-i="'+i+'">📑 PDF</button><button type="button" class="g" data-x="cp" data-i="'+i+'">📋 نسخ</button>'+(m.image?'<button type="button" class="g" data-x="img" data-i="'+i+'">⬇ حفظ الصورة</button><button type="button" class="g" data-x="edit" data-i="'+i+'">✏️ تعديل</button>':'');d.appendChild(t)}
 list.appendChild(d)});
-if(extra){const d=document.createElement("div");d.className="msg ai";d.innerHTML='<div class="bb">…</div>';list.appendChild(d)}
+if(extra){const d=document.createElement("div");d.className="msg ai";d.innerHTML='<div class="bb"><span class="typing"><i></i><i></i><i></i></span></div>';list.appendChild(d)}
 chat.scrollTop=chat.scrollHeight}
-let img=null,doc=null,conv=false;const pv=document.getElementById("pv"),fi=document.getElementById("fi"),mic=document.getElementById("mic"),tts=document.getElementById("tts"),cv=document.getElementById("cv"),ps=document.getElementById("ps"),sq=document.getElementById("sq");
-async function post(body){for(let a=0;a<3;a++){try{
-const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json","x-access-code":localStorage.getItem("nbc")||""},body:JSON.stringify(body)});
+let img=null,doc=null,conv=false,ctl=null;const pv=document.getElementById("pv"),fi=document.getElementById("fi"),mic=document.getElementById("mic"),tts=document.getElementById("tts"),cv=document.getElementById("cv"),ps=document.getElementById("ps"),sq=document.getElementById("sq");
+async function post(body,onChunk,signal){for(let a=0;a<3;a++){try{
+const res=await fetch("/api/chat",{method:"POST",signal,headers:{"Content-Type":"application/json","x-access-code":localStorage.getItem("nbc")||""},body:JSON.stringify(body)});
 if(res.status===401){const c=prompt("أدخل رمز الدخول:");if(!c)return{error:"رمز الدخول مطلوب."};try{localStorage.setItem("nbc",c.trim())}catch(e){}continue}
+const ct=res.headers.get("content-type")||"";
+if(res.ok&&!ct.includes("application/json")&&res.body){const rd=res.body.getReader(),dec=new TextDecoder();let full="";
+try{for(;;){const{done,value}=await rd.read();if(done)break;full+=dec.decode(value,{stream:true});if(onChunk)onChunk(full)}}
+catch(e){if(e.name!=="AbortError")throw e;return{text:full,aborted:true}}
+return{text:full}}
 const d=await res.json();return res.ok?{text:d.text}:{error:d.error||"حدث خطأ، حاول مرة أخرى."}
-}catch(e){if(a===2)return{error:"تعذر الاتصال، تحقق من الإنترنت وحاول مجددًا."};await new Promise(r=>setTimeout(r,1500))}}
+}catch(e){if(e.name==="AbortError")return{text:"",aborted:true};if(a===2)return{error:"تعذر الاتصال، تحقق من الإنترنت وحاول مجددًا."};await new Promise(r=>setTimeout(r,1500))}}
 return{error:"رمز الدخول غير صحيح."}}
 async function ask(t){t=t.trim();if((!t&&!img&&!doc)||busy)return;
+if(t&&img&&editIntent(t)){editImage(t,img);return}
 if(t&&!img&&!doc){const g=imgIntent(t);if(g){genImage(g,t);return}}if(!t)t=img?"ماذا يوجد في هذه الصورة؟":"لخّص لي هذا الملف.";busy=true;send.disabled=true;inp.value="";inp.style.height="auto";
 const im=img,dc=doc;img=null;doc=null;pv.innerHTML="";const um={role:"user",content:t};if(im)um.img=true;if(dc)um.doc=dc;h.push(um);render(true);let r="";
 let last=-1;h.forEach((m,i)=>{if(m.doc)last=i});
 const payload=h.map((m,i)=>({role:m.role,content:i===last?"[محتوى الملف «"+m.doc.name+"»]\n"+m.doc.text+"\n[نهاية الملف]\n\n"+m.content:m.content}));if(im)payload[payload.length-1].image=im;
-const o=await post({messages:payload,persona:ps.value});r=o.text!==undefined?o.text:o.error;
+ctl=new AbortController();send.disabled=false;send.textContent="■";
+const live=list.lastElementChild&&list.lastElementChild.querySelector(".bb");
+const o=await post({messages:payload,persona:ps.value},full=>{if(live){live.innerHTML=md(full);chat.scrollTop=chat.scrollHeight}},ctl.signal);
+r=o.text!==undefined?o.text:o.error;if(o.aborted||ctl.signal.aborted){r=(r||"")+(r?"\n\n":"")+"⏹ تم الإيقاف."}
+ctl=null;send.textContent="↑";
 h.push({role:"assistant",content:r});save();busy=false;send.disabled=false;render();
 if(conv)speak(r,listen);else if(tts.dataset.on==="1")speak(r)}
 function speak(t,cb){if(!window.speechSynthesis){if(cb)cb();return}speechSynthesis.cancel();const c=t.replace(/```[\s\S]*?```/g," ").replace(/https?:\/\/\S+/g," ").replace(/[*#`_]/g,"");
@@ -108,7 +122,21 @@ let m=n.match(new RegExp(P+"(?:ارسم|ارسمي|ارسملي)(?=\\s|$)\\s*(?:
 if(m&&m[1].trim().length>1)return m[1].trim();
 m=n.match(new RegExp(P+"(?:انشئ|انشا|اعمل|اعملي|سوي|صمم|ولد|اصنع|جهز|طلع|اعطني|عطيني|هات|اريد|بدي|ابي)\\s+(?:لي\\s+|لنا\\s+)?((?:صوره|صور|رسمه|لوحه|تصميم|شعار|لوجو|بوستر|خلفيه|ايقونه)(?=\\s|$).*)$"));
 return m?m[1].trim():null}
-async function genImage(p,shown){let t=(typeof p==="string"?p:inp.value).trim();if(!t){t=(prompt("صف الصورة التي تريدها:")||"").trim()}if(!t||busy)return;
+function editIntent(t){const n=normAr(t);
+if(/(?:نص|وصف|اشرح|ماذا|ايش|شو|لخص|اقرا|ترجم|هل|كم|مين|من هو)/.test(n))return false;
+return new RegExp("^(?:(?:يلا|طيب|ممكن|لو سمحت|من فضلك|بليز)\\s+)*(?:عدل|غير|بدل|خلي|اجعل|ضيف|اضف|زيد|حط|شيل|احذف|ازل|امسح|لون|نظف|حولها|حوله|حولي)(?=\\s|$)").test(n)}
+function shrink(src,max){return new Promise(res=>{const im=new Image();im.onload=()=>{const k=Math.min(1,max/Math.max(im.width,im.height)),c=document.createElement("canvas");
+c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext("2d").drawImage(im,0,0,c.width,c.height);res(c.toDataURL("image/jpeg",0.85))};im.onerror=()=>res(src);im.src=src})}
+async function editImage(instr,src,shown){instr=(instr||"").trim();if(!instr||busy)return;
+busy=true;send.disabled=true;inp.value="";inp.style.height="auto";pv.innerHTML="";img=null;
+h.push({role:"user",content:"✏️ "+(shown||instr),img:true});render(true);let m;
+try{const small=await shrink(src,512);
+const res=await fetch("/api/image",{method:"POST",headers:{"Content-Type":"application/json","x-access-code":localStorage.getItem("nbc")||""},body:JSON.stringify({prompt:instr,image:small})});
+const d=await res.json();m=res.ok?{role:"assistant",content:"🖼️ "+instr,image:d.image}:{role:"assistant",content:d.error||"تعذر تعديل الصورة."}}
+catch(e){m={role:"assistant",content:"تعذر الاتصال أو استغرق التعديل وقتًا طويلًا، حاول مجددًا."}}
+h.push(m);save();busy=false;send.disabled=false;render();if(conv)listen()}
+async function genImage(p,shown){if(img){const t0=(typeof p==="string"?p:inp.value).trim()||(prompt("ماذا تريد أن أعدّل في الصورة المرفقة؟")||"").trim();if(t0)editImage(t0,img);return}
+let t=(typeof p==="string"?p:inp.value).trim();if(!t){t=(prompt("صف الصورة التي تريدها:")||"").trim()}if(!t||busy)return;
 busy=true;send.disabled=true;inp.value="";inp.style.height="auto";h.push({role:"user",content:"🎨 "+(shown||t)});render(true);let m;
 try{const res=await fetch("/api/image",{method:"POST",headers:{"Content-Type":"application/json","x-access-code":localStorage.getItem("nbc")||""},body:JSON.stringify({prompt:t})});
 const d=await res.json();m=res.ok?{role:"assistant",content:"🖼️ "+t,image:d.image}:{role:"assistant",content:d.error||"تعذر إنشاء الصورة."}}catch(e){m={role:"assistant",content:"تعذر الاتصال أو استغرقت الصورة وقتًا طويلًا، حاول مجددًا."}}
@@ -138,7 +166,7 @@ rec.onend=()=>{on=false;mic.textContent="🎤"};rec.onerror=()=>{};on=true;mic.t
 function setConv(){cv.classList.toggle("on",conv);cv.textContent=conv?"⏹":"🎧"}
 if(!SR)cv.style.display="none";
 cv.onclick=()=>{conv=!conv;setConv();if(window.speechSynthesis)speechSynthesis.cancel();if(conv)listen()};
-document.getElementById("f").onsubmit=e=>{e.preventDefault();ask(inp.value)};
+document.getElementById("f").onsubmit=e=>{e.preventDefault();if(ctl){ctl.abort();return}ask(inp.value)};
 inp.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!/Mobi|Android/i.test(navigator.userAgent)){e.preventDefault();ask(inp.value)}});
 inp.addEventListener("input",()=>{inp.style.height="auto";inp.style.height=Math.min(inp.scrollHeight,160)+"px"});
 const dr=document.getElementById("dr"),dl=document.getElementById("dl");
@@ -163,6 +191,7 @@ function pageHtml(i){return '<!DOCTYPE html><html lang="ar" dir="rtl"><head><met
 function printPdf(html){const f=document.createElement("iframe");f.style.cssText="position:fixed;right:0;bottom:0;width:0;height:0;border:0";document.body.appendChild(f);
 const d=f.contentDocument;d.open();d.write(html);d.close();setTimeout(()=>{f.contentWindow.focus();f.contentWindow.print();setTimeout(()=>f.remove(),3000)},300)}
 list.addEventListener("click",e=>{const b=e.target.closest("button[data-x]");if(!b)return;const i=+b.dataset.i,k=b.dataset.x;
+if(k==="edit"){const t=prompt("ماذا تريد أن أعدّل في هذه الصورة؟");if(t&&t.trim())editImage(t.trim(),h[i].image);return}
 if(k==="img"){const a=document.createElement("a");a.href=h[i].image;a.download="adham-ai.jpg";document.body.appendChild(a);a.click();a.remove();return}
 if(k==="word")saveAs("adham-ai.doc",pageHtml(i),"application/msword");
 else if(k==="pdf")printPdf(pageHtml(i));
